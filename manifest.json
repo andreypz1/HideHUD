@@ -1,13 +1,13 @@
 {
   "$schema": "https://raw.githubusercontent.com/ToniMacaroni/RedLoader/main/MetadataSchema.json",
-  "id": "HideHUD",
-  "name": "HideHUD",
-  "loaderVersion": "0.8.6",
-  "platform": "Universal",
   "author": "Andrey_PZ",
-  "version": "1.0.3",
   "description": "A mod that allows you to hide HUD in one touch.",
   "gameVersion": "1.0",
+  "id": "HideHUD",
+  "loaderVersion": "0.8.6",
+  "name": "HideHUD",
+  "platform": "Universal",
   "type": "Mod",
-  "url": "https://sotf-mods.com/ru/mods/andreypz1/hidehud"
+  "url": "https://sotf-mods.com/ru/mods/andreypz1/hidehud",
+  "version": "1.0.5"
 }
