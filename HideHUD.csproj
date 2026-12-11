@@ -3,6 +3,8 @@
     <PropertyGroup>
         <TargetFramework>net6</TargetFramework>
         <ImplicitUsings>enable</ImplicitUsings>
+		<DebugType>none</DebugType>
+		<DebugSymbols>false</DebugSymbols>
     </PropertyGroup>
 
     <ItemGroup>
