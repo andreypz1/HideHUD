@@ -1,8 +1,8 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
-using System.IO;
 using RedLoader;
 using SonsSdk;
+using SUI;
 using UnityEngine;
 
 namespace HideHUD;
@@ -11,7 +11,6 @@ public class HideHUD : SonsMod
 {
     public HideHUD()
     {
-        // Подписка на Update Unity: вызывается каждый кадр.
         OnUpdateCallback = HudController.Tick;
     }
 
@@ -22,7 +21,8 @@ public class HideHUD : SonsMod
 
     protected override void OnSdkInitialized()
     {
-        // Шаблонное окно HideHUDUi.Create() убрано: для мода оно не нужно.
+
+        SettingsRegistry.CreateSettings(this, null, typeof(Config));
     }
 
     protected override void OnGameStart()
@@ -34,33 +34,27 @@ public class HideHUD : SonsMod
 /// Прячет экранный интерфейс по одной клавише.
 /// Когда открыто меню (пауза, инвентарь), худ временно возвращается,
 /// а после закрытия меню снова скрывается.
-/// Настройки: UserData\HideHUD_Settings.txt (создаётся при первом запуске).
+/// Все настройки берутся из Config (меню игры, файл UserData\HideHUD.cfg).
 /// </summary>
 internal static class HudController
 {
-    private const KeyCode DefaultKey = KeyCode.F4;
+    private const KeyCode FallbackKey = KeyCode.F4;
     private const float RescanInterval = 0.25f;
     private const float MenuDebounce = 0.15f;
 
     // Выключенные нами Canvas'ы (ключ — InstanceID).
     private static readonly Dictionary<int, Canvas> Hidden = new();
-    // Чтобы не засорять лог повторами.
     private static readonly HashSet<int> Logged = new();
 
-    // Настройки (значения по умолчанию, перекрываются файлом).
-    private static KeyCode _toggleKey = DefaultKey;
+    private static string _keyText;
+    private static KeyCode _toggleKey = FallbackKey;
+    private static string _excludeText;
     private static string[] _exclude = { "ModUpdatesPanel", "InventorySystem", "CraftingSystem", "CraftMatScreenSpaceUi", "TitleMenu", "BottomCanvas", "VersionCanvas", "SUICanvas", "MultiplayerMenuCanvas", "ModalDialogManager", "TitleGui", "Binoculars", "NightVisionGoggles", "BatteryIndicator", "[Graphy]" };
-    private static bool _rescanWhileHidden = true;
-    private static bool _showHudInMenus = true;
-    private static bool _detectByCursor = true;
-    private static bool _detectByTimeScale = true;
 
-    private static bool _settingsLoaded;
-    private static bool _active;      // худ скрыт по нажатию клавиши
-    private static bool _suspended;   // скрытие приостановлено, пока открыто меню
+    private static bool _active;
+    private static bool _suspended;
     private static float _nextScan;
 
-    // Определение «меню открыто» с задержкой, чтобы не мигало.
     private static bool _menuRaw;
     private static bool _menuStable;
     private static float _menuRawSince;
@@ -69,22 +63,17 @@ internal static class HudController
     {
         try
         {
-            if (!_settingsLoaded)
-            {
-                LoadSettings();
-                _settingsLoaded = true;
-            }
+            if (Config.ToggleKey == null) return;
 
             UpdateMenuState();
 
-            if (Input.GetKeyDown(_toggleKey))
+            if (Input.GetKeyDown(GetToggleKey()))
             {
                 _active = !_active;
                 if (_active)
                 {
                     Logged.Clear();
-                    // Если меню уже открыто, худ не скрываем, пока оно не закроется.
-                    _suspended = _showHudInMenus && _menuStable;
+                    _suspended = Config.ShowHudInMenus.Value && _menuStable;
                     if (!_suspended) HideAll();
                 }
                 else
@@ -96,8 +85,7 @@ internal static class HudController
                 return;
             }
 
-            // Пока худ скрыт, прячем новые/заново включённые canvas'ы.
-            if (_active && !_suspended && _rescanWhileHidden && Time.unscaledTime >= _nextScan)
+            if (_active && !_suspended && Config.RescanWhileHidden.Value && Time.unscaledTime >= _nextScan)
             {
                 _nextScan = Time.unscaledTime + RescanInterval;
                 HideAll();
@@ -109,18 +97,55 @@ internal static class HudController
         }
     }
 
+    // ---------- Чтение настроек ----------
+
+    private static KeyCode GetToggleKey()
+    {
+        var text = Config.ToggleKey.Value ?? "";
+        if (text != _keyText)
+        {
+            _keyText = text;
+            if (Enum.TryParse(text.Trim(), true, out KeyCode parsed))
+            {
+                _toggleKey = parsed;
+            }
+            else
+            {
+                _toggleKey = FallbackKey;
+                RLog.Warning($"[HideHUD] Unknown key '{text}', using {FallbackKey}");
+            }
+            RLog.Msg($"[HideHUD] Toggle key: {_toggleKey}");
+        }
+        return _toggleKey;
+    }
+
+    private static string[] GetExclude()
+    {
+        var text = Config.Exclude.Value ?? "";
+        if (text != _excludeText)
+        {
+            _excludeText = text;
+            var result = new List<string>();
+            foreach (var part in text.Split(','))
+            {
+                var t = part.Trim();
+                if (t.Length > 0) result.Add(t);
+            }
+            _exclude = result.ToArray();
+        }
+        return _exclude;
+    }
+
     // ---------- Определение открытого меню ----------
 
     private static bool IsMenuOpenNow()
     {
-        if (_detectByCursor)
+        if (Config.DetectByCursor.Value)
         {
-            // В игре курсор скрыт и захвачен, в паузе и инвентаре — свободен.
             if (Cursor.visible || Cursor.lockState != CursorLockMode.Locked) return true;
         }
-        if (_detectByTimeScale)
+        if (Config.DetectByTimeScale.Value)
         {
-            // В одиночной игре пауза останавливает время.
             if (Time.timeScale == 0f) return true;
         }
         return false;
@@ -143,100 +168,21 @@ internal static class HudController
             RLog.Msg($"[HideHUD] Menu {(raw ? "opened" : "closed")} " +
                      $"(cursor visible={Cursor.visible}, lock={Cursor.lockState}, timeScale={Time.timeScale})");
 
-            if (_active && _showHudInMenus)
+            if (_active && Config.ShowHudInMenus.Value)
             {
                 if (_menuStable)
                 {
-                    // Меню открылось: возвращаем худ.
                     ShowAll();
                     _suspended = true;
                 }
                 else
                 {
-                    // Меню закрылось: снова скрываем.
                     _suspended = false;
                     Logged.Clear();
                     HideAll();
                 }
             }
         }
-    }
-
-    // ---------- Настройки ----------
-
-    private static void LoadSettings()
-    {
-        try
-        {
-            var path = Path.Combine(Directory.GetCurrentDirectory(), "UserData", "HideHUD_Settings.txt");
-            if (!File.Exists(path))
-            {
-                Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-                File.WriteAllText(path,
-                    "# Клавиша скрытия/показа худа (имя Unity KeyCode: F2, F3, H, Insert, ...)\n" +
-                    "Key=" + DefaultKey + "\n" +
-                    "# Какие canvas'ы НЕ скрывать: часть имени (сам canvas или любой его родитель), через запятую\n" +
-                    "Exclude=" + _exclude + "\n" +
-                    "# Скрывать ли новые canvas'ы, появившиеся, пока худ скрыт (true/false)\n" +
-                    "RescanWhileHidden=true\n" +
-                    "# Возвращать худ, пока открыто меню паузы или инвентарь (true/false)\n" +
-                    "ShowHudInMenus=true\n" +
-                    "# Как определять открытое меню: по свободному курсору и/или по остановленному времени\n" +
-                    "DetectByCursor=true\n" +
-                    "DetectByTimeScale=true\n");
-            }
-            else
-            {
-                foreach (var raw in File.ReadAllLines(path))
-                {
-                    var line = raw.Trim();
-                    if (line.Length == 0 || line.StartsWith("#")) continue;
-
-                    var eq = line.IndexOf('=');
-                    if (eq <= 0) continue;
-                    var key = line.Substring(0, eq).Trim();
-                    var value = line.Substring(eq + 1).Trim();
-
-                    if (Is(key, "Key"))
-                    {
-                        if (Enum.TryParse(value, true, out KeyCode parsed)) _toggleKey = parsed;
-                        else RLog.Warning($"[HideHUD] Unknown key '{value}', using {DefaultKey}");
-                    }
-                    else if (Is(key, "Exclude")) _exclude = SplitList(value);
-                    else if (Is(key, "RescanWhileHidden")) ParseBool(value, ref _rescanWhileHidden);
-                    else if (Is(key, "ShowHudInMenus")) ParseBool(value, ref _showHudInMenus);
-                    else if (Is(key, "DetectByCursor")) ParseBool(value, ref _detectByCursor);
-                    else if (Is(key, "DetectByTimeScale")) ParseBool(value, ref _detectByTimeScale);
-                }
-            }
-        }
-        catch (Exception e)
-        {
-            RLog.Warning("[HideHUD] Could not read settings: " + e.Message);
-        }
-        finally
-        {
-            RLog.Msg($"[HideHUD] Toggle key: {_toggleKey}; showHudInMenus: {_showHudInMenus}; " +
-                     $"excluded: {string.Join(",", _exclude)}");
-        }
-    }
-
-    private static bool Is(string a, string b) => a.Equals(b, StringComparison.OrdinalIgnoreCase);
-
-    private static void ParseBool(string value, ref bool target)
-    {
-        if (bool.TryParse(value, out var b)) target = b;
-    }
-
-    private static string[] SplitList(string value)
-    {
-        var result = new List<string>();
-        foreach (var part in value.Split(','))
-        {
-            var t = part.Trim();
-            if (t.Length > 0) result.Add(t);
-        }
-        return result.ToArray();
     }
 
     // ---------- Логика скрытия ----------
@@ -257,7 +203,7 @@ internal static class HudController
 
     private static bool IsExcluded(string path)
     {
-        foreach (var token in _exclude)
+        foreach (var token in GetExclude())
             if (path.IndexOf(token, StringComparison.OrdinalIgnoreCase) >= 0)
                 return true;
         return false;
@@ -272,7 +218,6 @@ internal static class HudController
             {
                 if (c == null || !c.enabled) continue;
 
-                // Canvas'ы в 3D-мире (подсказки на объектах, метки) не трогаем.
                 if (c.renderMode == RenderMode.WorldSpace) continue;
 
                 int id = c.GetInstanceID();
@@ -301,7 +246,6 @@ internal static class HudController
         {
             try
             {
-                // После смены сцены объект мог быть уничтожен.
                 if (kv.Value != null) kv.Value.enabled = true;
             }
             catch (Exception e)
